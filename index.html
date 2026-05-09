@@ -1,0 +1,1169 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Superstore Cloud Explorer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        display: ['Space Grotesk', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        :root {
+            --bg: #FDF2F8;
+            --panel: rgba(255, 241, 247, 0.97);
+            --border: rgba(236, 72, 153, 0.15);
+            --accent: #DB2777;
+            --accent2: #C026D3;
+            --text: #831843;
+            --muted: #9D174D;
+            --card: rgba(251, 207, 232, 0.4);
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: 'Space Grotesk', sans-serif;
+            background: linear-gradient(135deg, #fdf2f8 0%, #fae8ff 35%, #f3e8ff 65%, #ede9fe 100%);
+            color: var(--text);
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        .app-layout {
+            display: grid;
+            grid-template-columns: 280px 1fr 300px;
+            height: 100vh;
+            transition: grid-template-columns 0.4s cubic-bezier(0.25, 1, 0.5, 1);
+        }
+
+        .app-layout.hide-left  { grid-template-columns: 0px 1fr 300px !important; }
+        .app-layout.hide-right { grid-template-columns: 280px 1fr 0px !important; }
+        .app-layout.hide-left.hide-right { grid-template-columns: 0px 1fr 0px !important; }
+
+        .panel {
+            background: linear-gradient(180deg, rgba(255,241,247,0.97) 0%, rgba(250,232,255,0.95) 100%);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border-right: 1px solid var(--border);
+            padding: 20px 18px;
+            overflow-y: auto;
+            overflow-x: hidden;
+            width: 100%;
+            opacity: 1;
+            transition: opacity 0.3s ease, padding 0.3s ease;
+        }
+
+        .app-layout.hide-left .panel-left,
+        .app-layout.hide-right .panel-right {
+            padding: 0;
+            opacity: 0;
+            pointer-events: none;
+            overflow: hidden;
+            min-width: 0;
+        }
+
+        .panel-right {
+            border-right: none;
+            border-left: 1px solid var(--border);
+        }
+
+        .panel::-webkit-scrollbar { width: 4px; }
+        .panel::-webkit-scrollbar-track { background: transparent; }
+        .panel::-webkit-scrollbar-thumb { background: rgba(219, 39, 119, 0.2); border-radius: 4px; }
+
+        .sec-title {
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 2.5px;
+            text-transform: uppercase;
+            color: var(--accent);
+            margin-bottom: 12px;
+        }
+
+        .stat-card {
+            background: linear-gradient(135deg, rgba(251,207,232,0.5) 0%, rgba(233,213,255,0.4) 100%);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 14px 16px;
+            margin-bottom: 10px;
+            transition: all 0.3s;
+        }
+        .stat-card:hover {
+            border-color: rgba(219, 39, 119, 0.3);
+            box-shadow: 0 4px 16px rgba(219, 39, 119, 0.08);
+        }
+        .stat-val {
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 20px;
+            font-weight: 700;
+            line-height: 1.2;
+            color: var(--accent);
+            word-break: break-all;
+        }
+        .stat-lbl {
+            font-size: 11px;
+            color: var(--muted);
+            margin-top: 2px;
+        }
+
+        .cb-custom {
+            appearance: none;
+            -webkit-appearance: none;
+            width: 16px; height: 16px;
+            border: 2px solid rgba(219, 39, 119, 0.3);
+            border-radius: 5px;
+            cursor: pointer;
+            position: relative;
+            transition: all 0.15s;
+            flex-shrink: 0;
+            background: white;
+        }
+        .cb-custom:checked { background: var(--accent); border-color: var(--accent); }
+        .cb-custom:checked::after {
+            content: '✓'; position: absolute; top: -2px; left: 2px;
+            font-size: 12px; color: white; font-weight: 800;
+        }
+        .cb-custom:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+        .filter-item {
+            display: flex; align-items: center; gap: 10px;
+            padding: 6px 10px; border-radius: 8px;
+            cursor: pointer; transition: background 0.15s; font-size: 13px; color: var(--text);
+        }
+        .filter-item:hover { background: rgba(219, 39, 119, 0.05); }
+
+        .dot {
+            width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+        }
+
+        .viz-area {
+            position: relative;
+            display: flex; justify-content: center; align-items: center;
+            overflow: hidden;
+            background:
+                radial-gradient(ellipse at 30% 40%, rgba(251,207,232,0.5) 0%, transparent 50%),
+                radial-gradient(ellipse at 70% 60%, rgba(233,213,255,0.5) 0%, transparent 50%),
+                linear-gradient(rgba(236,72,153,0.025) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(236,72,153,0.025) 1px, transparent 1px),
+                linear-gradient(135deg, #fdf2f8 0%, #fae8ff 40%, #e0e7ff 100%);
+            background-size: 100%, 100%, 40px 40px, 40px 40px, 100%;
+        }
+
+        .range-sl {
+            -webkit-appearance: none; appearance: none;
+            width: 100%; height: 5px;
+            background: linear-gradient(90deg, rgba(219,39,119,0.12) 0%, rgba(192,38,211,0.18) 100%);
+            border-radius: 4px; outline: none;
+        }
+        .range-sl::-webkit-slider-thumb {
+            -webkit-appearance: none; width: 16px; height: 16px;
+            background: linear-gradient(135deg, #DB2777, #C026D3);
+            border-radius: 50%; cursor: pointer;
+            box-shadow: 0 2px 6px rgba(219, 39, 119, 0.3);
+        }
+
+        .btn-reset {
+            width: 100%; padding: 11px;
+            background: white;
+            border: 1px solid var(--border);
+            border-radius: 10px; color: var(--accent);
+            font-family: 'Space Grotesk', sans-serif;
+            font-weight: 600; font-size: 13px;
+            cursor: pointer; transition: all 0.25s;
+            box-shadow: 0 2px 8px rgba(219, 39, 119, 0.05);
+        }
+        .btn-reset:hover {
+            background: linear-gradient(135deg, #DB2777, #C026D3);
+            color: white;
+            box-shadow: 0 4px 12px rgba(219, 39, 119, 0.2);
+        }
+
+        #tooltip {
+            position: fixed; display: none;
+            background: rgba(131, 24, 67, 0.95);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(219, 39, 119, 0.3);
+            color: #FDF2F8; font-size: 13px;
+            padding: 10px 14px; border-radius: 10px;
+            pointer-events: none; z-index: 200;
+            box-shadow: 0 8px 24px rgba(131, 24, 67, 0.3);
+            max-width: 260px; line-height: 1.5;
+        }
+
+        .divider { height: 1px; background: var(--border); margin: 16px 0; }
+
+        .region-tag {
+            display: inline-block;
+            padding: 3px 10px; border-radius: 6px;
+            font-size: 10px; font-weight: 600; letter-spacing: 0.5px;
+            border: 1px solid; transition: all 0.3s; background: white;
+        }
+
+        .cat-bar-track { height: 6px; background: rgba(219, 39, 119, 0.08); border-radius: 3px; overflow: hidden; }
+        .cat-bar-fill { height: 100%; border-radius: 3px; transition: width 0.5s ease-out; }
+
+        @keyframes slideUp {
+            from { opacity: 0; transform: translateY(16px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .anim-in { animation: slideUp 0.45s ease-out both; }
+
+        .sel-btn {
+            font-size: 10px; color: var(--accent); cursor: pointer;
+            background: none; border: none; font-family: inherit; font-weight: 600;
+            padding: 2px 6px; border-radius: 4px; transition: background 0.15s;
+        }
+        .sel-btn:hover { background: rgba(219, 39, 119, 0.1); }
+
+        .insight-card {
+            background: linear-gradient(135deg, white 0%, rgba(251,207,232,0.15) 100%);
+            border-left: 3px solid var(--accent);
+            border-radius: 0 8px 8px 0;
+            padding: 10px 12px;
+            font-size: 12px;
+            line-height: 1.6;
+            color: var(--text);
+            margin-bottom: 8px;
+            transition: all 0.3s;
+            box-shadow: 0 2px 6px rgba(219, 39, 119, 0.05);
+        }
+        .insight-card:hover {
+            box-shadow: 0 4px 12px rgba(219, 39, 119, 0.1);
+            transform: translateX(2px);
+        }
+        .insight-val {
+            font-family: 'JetBrains Mono', monospace;
+            font-weight: 700;
+            color: var(--accent2);
+        }
+
+        .toggle-btn {
+            position: absolute;
+            top: 16px;
+            background: linear-gradient(135deg, white 0%, rgba(251,207,232,0.6) 100%);
+            border: 1px solid var(--border);
+            color: var(--accent);
+            width: 34px;
+            height: 34px;
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            box-shadow: 0 4px 14px rgba(219, 39, 119, 0.1);
+            z-index: 50;
+            transition: all 0.25s;
+            font-size: 13px;
+        }
+        .toggle-btn:hover {
+            background: linear-gradient(135deg, #DB2777, #C026D3);
+            color: white;
+            transform: scale(1.1);
+        }
+        .toggle-left  { left: 16px; }
+        .toggle-right { right: 16px; }
+
+        .filter-active-tag {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 3px 8px;
+            border-radius: 6px;
+            font-size: 10px;
+            font-weight: 600;
+            background: rgba(219, 39, 119, 0.08);
+            color: var(--accent);
+            border: 1px solid rgba(219, 39, 119, 0.12);
+            margin: 2px;
+            white-space: nowrap;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: 0.01ms !important;
+                transition-duration: 0.01ms !important;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="app-layout" id="app-layout">
+
+        <!-- ========== PANEL KIRI ========== -->
+        <aside class="panel panel-left" role="complementary" aria-label="Overview dan Analisis">
+            <div class="anim-in">
+                <div class="flex items-center gap-3 mb-5">
+                    <div class="w-9 h-9 rounded-xl flex items-center justify-center" style="background:linear-gradient(135deg,#fbcfe8,#e9d5ff)">
+                        <i class="fas fa-diagram-project text-pink-600 text-sm"></i>
+                    </div>
+                    <div>
+                        <div class="font-bold text-sm leading-tight">Superstore</div>
+                        <div class="text-[10px] tracking-widest text-pink-500 font-semibold">CLOUD EXPLORER</div>
+                    </div>
+                </div>
+
+                <div class="sec-title">Overview</div>
+                <div class="stat-card">
+                    <div class="stat-val" id="stat-period">—</div>
+                    <div class="stat-lbl">Periode Data</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-val" id="stat-trans">0</div>
+                    <div class="stat-lbl">Total Transaksi</div>
+                </div>
+                <div class="stat-card">
+                    <div class="stat-val" id="stat-sales">$0</div>
+                    <div class="stat-lbl">Total Penjualan</div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="sec-title"><i class="fas fa-filter mr-1"></i> Filter Aktif</div>
+                <div id="active-filters" class="flex flex-wrap gap-1 mb-2" style="min-height:24px">
+                    <span class="text-[11px] text-pink-300 italic">Semua data ditampilkan</span>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="sec-title">Wilayah Aktif</div>
+                <div id="region-tags" class="flex flex-wrap gap-2 mb-2"></div>
+
+                <div class="divider"></div>
+
+                <div class="sec-title">Distribusi Kategori</div>
+                <div id="cat-bars" class="space-y-3"></div>
+
+                <div class="divider"></div>
+
+                <div class="sec-title"><i class="fas fa-wand-magic-sparkles mr-1"></i> Hasil Analisis</div>
+                <div id="analysis-container" class="space-y-0">
+                    <div class="insight-card" style="opacity:0.5; border-left-color: #ccc;">
+                        <i class="fas fa-circle-info text-pink-300"></i> Terapkan filter untuk melihat analisis dinamis.
+                    </div>
+                </div>
+
+                <div class="divider"></div>
+
+                <div class="sec-title">Legenda Node</div>
+                <div id="legend" class="space-y-2 text-xs"></div>
+            </div>
+        </aside>
+
+        <!-- ========== TENGAH ========== -->
+        <main class="viz-area" id="viz-container" role="main" aria-label="Visualisasi Radial Tree">
+            <button class="toggle-btn toggle-left" id="btn-toggle-left" aria-label="Toggle Panel Kiri">
+                <i class="fas fa-chevron-left"></i>
+            </button>
+            <button class="toggle-btn toggle-right" id="btn-toggle-right" aria-label="Toggle Panel Kanan">
+                <i class="fas fa-chevron-right"></i>
+            </button>
+        </main>
+
+        <!-- ========== PANEL KANAN ========== -->
+        <aside class="panel panel-right" role="complementary" aria-label="Filter Data">
+            <div class="anim-in" style="animation-delay:0.08s">
+                <div class="flex items-center gap-3 mb-5">
+                    <div class="w-9 h-9 rounded-xl flex items-center justify-center" style="background:linear-gradient(135deg,#e9d5ff,#fbcfe8)">
+                        <i class="fas fa-sliders text-fuchsia-600 text-sm"></i>
+                    </div>
+                    <div class="font-bold text-sm">Filter Data</div>
+                </div>
+
+                <div class="flex items-center justify-between mb-2">
+                    <div class="sec-title mb-0">Region</div>
+                    <div class="flex gap-1">
+                        <button class="sel-btn" data-group="Region" data-action="all">All</button>
+                        <button class="sel-btn" data-group="Region" data-action="none">None</button>
+                    </div>
+                </div>
+                <div id="filter-region" class="space-y-0.5 mb-1"></div>
+
+                <div class="divider"></div>
+
+                <div class="flex items-center justify-between mb-2">
+                    <div class="sec-title mb-0">Tahun</div>
+                    <div class="flex gap-1">
+                        <button class="sel-btn" data-group="Year" data-action="all">All</button>
+                        <button class="sel-btn" data-group="Year" data-action="none">None</button>
+                    </div>
+                </div>
+                <div id="filter-year" class="space-y-0.5 mb-1"></div>
+
+                <div class="divider"></div>
+
+                <div class="flex items-center justify-between mb-2">
+                    <div class="sec-title mb-0">Quartal</div>
+                    <div class="flex gap-1">
+                        <button class="sel-btn" data-group="Quartal" data-action="all">All</button>
+                        <button class="sel-btn" data-group="Quartal" data-action="none">None</button>
+                    </div>
+                </div>
+                <div id="filter-quartal" class="space-y-0.5 mb-1"></div>
+
+                <div class="divider"></div>
+
+                <div class="flex items-center justify-between mb-2">
+                    <div class="sec-title mb-0">Month</div>
+                    <div class="flex gap-1">
+                        <button class="sel-btn" data-group="Month" data-action="all">All</button>
+                        <button class="sel-btn" data-group="Month" data-action="none">None</button>
+                    </div>
+                </div>
+                <div id="filter-month" class="space-y-0.5 mb-1" style="max-height:160px;overflow-y:auto"></div>
+
+                <div class="divider"></div>
+
+                <div class="flex items-center justify-between mb-2">
+                    <div class="sec-title mb-0">Category</div>
+                    <div class="flex gap-1">
+                        <button class="sel-btn" data-group="Category" data-action="all">All</button>
+                        <button class="sel-btn" data-group="Category" data-action="none">None</button>
+                    </div>
+                </div>
+                <div id="filter-category" class="space-y-0.5 mb-1"></div>
+
+                <div class="divider"></div>
+
+                <div class="flex items-center justify-between mb-2">
+                    <div class="sec-title mb-0">Sub-Category</div>
+                    <div class="flex gap-1">
+                        <button class="sel-btn" data-group="Sub-Category" data-action="all">All</button>
+                        <button class="sel-btn" data-group="Sub-Category" data-action="none">None</button>
+                    </div>
+                </div>
+                <div id="filter-subcategory" class="space-y-0.5 mb-1" style="max-height:150px;overflow-y:auto"></div>
+
+                <div class="divider"></div>
+
+                <div class="sec-title">Minimum Sales</div>
+                <div class="stat-card">
+                    <div class="flex justify-between items-center mb-3">
+                        <span class="text-xs text-pink-400">Batasi minimum</span>
+                        <span class="font-mono text-sm text-pink-600 font-bold" id="min-sales-val">$0</span>
+                    </div>
+                    <input type="range" id="min-sales" class="range-sl" min="0" max="5000" value="0" step="50" aria-label="Minimum Sales">
+                </div>
+
+                <div class="divider"></div>
+
+                <button class="btn-reset" id="btn-reset" aria-label="Reset semua filter">
+                    <i class="fas fa-rotate-left mr-2"></i>Reset Filter
+                </button>
+            </div>
+        </aside>
+    </div>
+
+    <div id="tooltip"></div>
+
+    <script>
+    // ============================================================
+    //  SUPERSTORE CLOUD EXPLORER
+    // ============================================================
+
+    let allData = [];
+    let svgGroup = null;
+    let vizSize = 0;
+
+    const catColors = {
+        "Furniture":       "#8B5CF6",
+        "Office Supplies": "#10B981",
+        "Technology":      "#F59E0B"
+    };
+    const regionColors = {
+        "Central": "#DB2777",
+        "East":    "#7C3AED",
+        "South":   "#E11D48",
+        "West":    "#9333EA"
+    };
+    const quartalColors = {
+        "Q1": "#EC4899",
+        "Q2": "#A855F7",
+        "Q3": "#6366F1",
+        "Q4": "#F472B6"
+    };
+    const fallbackColor = "#9D174D";
+
+    function catColor(name)     { return catColors[name]     || fallbackColor; }
+    function regionColor(name)  { return regionColors[name]  || fallbackColor; }
+    function quartalColor(name) { return quartalColors[name] || fallbackColor; }
+
+    const tooltip = d3.select("#tooltip");
+
+    // ============================================================
+    //  KONVERSI NAMA BULAN
+    // ============================================================
+    const bulanNames = {
+        "1":  "Januari",   "2":  "Februari", "3":  "Maret",
+        "4":  "April",     "5":  "Mei",      "6":  "Juni",
+        "7":  "Juli",      "8":  "Agustus",  "9":  "September",
+        "10": "Oktober",   "11": "November", "12": "Desember"
+    };
+    const bulanShort = {
+        "1":  "Jan",  "2":  "Feb",  "3":  "Mar",
+        "4":  "Apr",  "5":  "Mei",  "6":  "Jun",
+        "7":  "Jul",  "8":  "Agu",  "9":  "Sep",
+        "10": "Okt",  "11": "Nov",  "12": "Des"
+    };
+    function bulanLabel(val)      { return bulanNames[String(val)] || val; }
+    function bulanLabelShort(val) { return bulanShort[String(val)] || val; }
+
+    const formatNum = (num) => new Intl.NumberFormat('id-ID').format(num);
+    const formatDollar = (num) => '$' + new Intl.NumberFormat('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(num);
+
+    function hasField(data, field) {
+        return data.length > 0 && data[0].hasOwnProperty(field) && data.some(d => d[field] != null && String(d[field]).trim() !== "");
+    }
+
+    // ============================================================
+    //  TOGGLE PANEL
+    // ============================================================
+    const appLayout = document.getElementById('app-layout');
+    const btnLeft   = document.getElementById('btn-toggle-left');
+    const btnRight  = document.getElementById('btn-toggle-right');
+    const iconLeft  = btnLeft.querySelector('i');
+    const iconRight = btnRight.querySelector('i');
+
+    function updateToggleIcons() {
+        iconLeft.className = appLayout.classList.contains('hide-left') ? 'fas fa-chevron-right' : 'fas fa-chevron-left';
+        iconRight.className = appLayout.classList.contains('hide-right') ? 'fas fa-chevron-left' : 'fas fa-chevron-right';
+    }
+
+    btnLeft.addEventListener('click', () => {
+        appLayout.classList.toggle('hide-left');
+        updateToggleIcons();
+        setTimeout(() => { initSVG(); applyFilters(); }, 400);
+    });
+    btnRight.addEventListener('click', () => {
+        appLayout.classList.toggle('hide-right');
+        updateToggleIcons();
+        setTimeout(() => { initSVG(); applyFilters(); }, 400);
+    });
+
+    // ============================================================
+    //  INISIALISASI SVG
+    // ============================================================
+    function initSVG() {
+        d3.select("#viz-container svg").remove();
+        const container = document.getElementById("viz-container");
+        const w = container.clientWidth;
+        const h = container.clientHeight;
+        vizSize = Math.max(Math.min(w, h) - 40, 350);
+
+        const svg = d3.select("#viz-container")
+            .append("svg").attr("width", w).attr("height", h).style("opacity", 0);
+
+        const defs = svg.append("defs");
+        const shadow = defs.append("filter").attr("id", "shadow")
+            .attr("x", "-20%").attr("y", "-20%").attr("width", "140%").attr("height", "140%");
+        shadow.append("feDropShadow").attr("dx", "0").attr("dy", "1").attr("stdDeviation", "2")
+            .attr("flood-color", "rgba(131, 24, 67, 0.15)");
+
+        svgGroup = svg.append("g").attr("transform", `translate(${w / 2}, ${h / 2})`);
+        svg.transition().duration(500).style("opacity", 1);
+    }
+
+    // ============================================================
+    //  MUAT DATA
+    // ============================================================
+    d3.json("data.json")
+        .then(rawData => {
+            if (!rawData || !rawData[0] || !rawData[0].value) throw new Error("Format tidak valid");
+            processData(d3.csvParse(rawData[0].value));
+        })
+        .catch(err => {
+            console.warn("Gagal memuat data.json, menggunakan data dummy.", err);
+            const dummyCSV = `Region,Year,Quartal,Month,Category,Sub-Category,Sales
+West,2023,Q1,1,Technology,Phones,500
+East,2023,Q1,1,Furniture,Chairs,250
+Central,2023,Q1,2,Office Supplies,Paper,50
+South,2023,Q2,4,Technology,Accessories,120
+West,2023,Q2,5,Furniture,Tables,450
+East,2023,Q3,7,Office Supplies,Binders,80
+Central,2023,Q3,8,Technology,Machines,1500
+South,2023,Q4,10,Furniture,Bookcases,300
+West,2024,Q1,1,Office Supplies,Art,90
+East,2024,Q1,3,Technology,Phones,600
+West,2023,Q4,12,Technology,Phones,750
+Central,2023,Q2,5,Furniture,Chairs,120`;
+            processData(d3.csvParse(dummyCSV));
+        });
+
+    function processData(data) {
+        data.forEach(d => {
+            const getVal = (keys) => { for(let k of keys) { if(d[k] !== undefined) return d[k]; } return null; };
+            d.Region          = getVal(['Region','region']);
+            d.Year            = getVal(['Year','year']);
+            d.Quartal         = getVal(['Quartal','quartal','Quarter']);
+            d.Month           = getVal(['Month','Month ','month','Bulan','bulan']);
+            d.Category        = getVal(['Category','category']);
+            d["Sub-Category"] = getVal(['Sub-Category','Sub Category','subCategory','subcategory']);
+            d.Sales           = getVal(['Sales','sales']);
+            if (d.Sales) d.Sales = parseFloat(String(d.Sales).replace(/[^0-9.-]+/g,"")) || 0;
+            if (d.Year)  d.Year  = String(d.Year).trim();
+            if (d.Month) d.Month = String(d.Month).trim();
+        });
+        allData = data;
+        console.log("Data dimuat:", data.length, "baris");
+        initSVG();
+        buildFilters(data);
+        applyFilters();
+    }
+
+    // ============================================================
+    //  BANGUN FILTER
+    // ============================================================
+    function buildFilters(data) {
+        const createGroup = (id, groupKey, colorFn, customSort) => {
+            const container = document.getElementById(id);
+            container.innerHTML = "";
+            if (!hasField(data, groupKey)) {
+                container.innerHTML = '<p class="text-[11px] text-pink-300 px-2">Tidak tersedia</p>';
+                return;
+            }
+            let vals = [...new Set(data.map(d => d[groupKey]))].filter(v => v && String(v).trim() !== "");
+            if (customSort) vals.sort(customSort); else vals.sort();
+            if (vals.length === 0) { container.innerHTML = '<p class="text-[11px] text-pink-300 px-2">Kosong</p>'; return; }
+            vals.forEach(val => {
+                const label = document.createElement("label");
+                label.className = "filter-item";
+                const cb = document.createElement("input");
+                cb.type = "checkbox"; cb.value = val; cb.checked = true;
+                cb.className = "cb-custom"; cb.dataset.group = groupKey;
+                cb.setAttribute("aria-label", val);
+                cb.addEventListener("change", applyFilters);
+                const dotHtml = colorFn ? `<span class="dot" style="background:${colorFn(val)}"></span>` : "";
+                const displayText = (groupKey === 'Month') ? bulanLabel(val) : val;
+                label.innerHTML = `${dotHtml}<span class="truncate">${displayText}</span>`;
+                label.prepend(cb);
+                container.appendChild(label);
+            });
+        };
+
+        createGroup("filter-region",      "Region",        regionColor);
+        createGroup("filter-year",        "Year");
+        createGroup("filter-quartal",     "Quartal",       quartalColor);
+        createGroup("filter-month",       "Month",         null, (a,b) => parseInt(a)-parseInt(b));
+        createGroup("filter-category",    "Category",      catColor);
+        createGroup("filter-subcategory", "Sub-Category");
+
+        const slider = document.getElementById("min-sales");
+        const valEl  = document.getElementById("min-sales-val");
+        if (hasField(data, "Sales")) {
+            slider.max = Math.min(Math.ceil(d3.max(data, d => d.Sales) / 50) * 50, 10000);
+        }
+        slider.addEventListener("input", function() {
+            valEl.textContent = formatDollar(this.value);
+            applyFilters();
+        });
+
+        document.querySelectorAll(".sel-btn").forEach(btn => {
+            btn.addEventListener("click", () => {
+                const group = btn.dataset.group;
+                const action = btn.dataset.action;
+                document.querySelectorAll(`.cb-custom[data-group="${group}"]`).forEach(cb => {
+                    cb.checked = action === "all";
+                });
+                applyFilters();
+            });
+        });
+
+        document.getElementById("btn-reset").addEventListener("click", resetFilters);
+    }
+
+    function resetFilters() {
+        document.querySelectorAll(".cb-custom").forEach(cb => { cb.checked = true; });
+        document.getElementById("min-sales").value = 0;
+        document.getElementById("min-sales-val").textContent = "$0";
+        applyFilters();
+    }
+
+    function getChecked(groupName) {
+        return [...document.querySelectorAll(`.cb-custom[data-group="${groupName}"]:checked`)].map(cb => cb.value);
+    }
+
+    // ============================================================
+    //  TERAPKAN FILTER
+    // ============================================================
+    function applyFilters() {
+        const selRegion  = getChecked("Region");
+        const selYear    = getChecked("Year");
+        const selQuartal = getChecked("Quartal");
+        const selMonth   = getChecked("Month");
+        const selCat     = getChecked("Category");
+        const selSubcat  = getChecked("Sub-Category");
+        const minSales   = parseFloat(document.getElementById("min-sales").value) || 0;
+
+        let filtered = [...allData];
+
+        if (hasField(allData, "Region"))
+            filtered = filtered.filter(d => selRegion.length > 0 && selRegion.includes(d.Region));
+        if (hasField(allData, "Year"))
+            filtered = filtered.filter(d => selYear.length > 0 && selYear.includes(d.Year));
+        if (hasField(allData, "Quartal"))
+            filtered = filtered.filter(d => selQuartal.length > 0 && selQuartal.includes(d.Quartal));
+        if (hasField(allData, "Month"))
+            filtered = filtered.filter(d => selMonth.length > 0 && selMonth.includes(d.Month));
+        if (hasField(allData, "Category"))
+            filtered = filtered.filter(d => selCat.length > 0 && selCat.includes(d.Category));
+        if (hasField(allData, "Sub-Category"))
+            filtered = filtered.filter(d => selSubcat.length > 0 && selSubcat.includes(d["Sub-Category"]));
+        if (hasField(allData, "Sales"))
+            filtered = filtered.filter(d => d.Sales >= minSales);
+
+        updateOverview(filtered);
+        updateActiveFilters(selRegion, selYear, selQuartal, selMonth, selCat, selSubcat, minSales);
+        updateAnalysis(filtered);
+        updateViz(filtered);
+    }
+
+    // ============================================================
+    //  TAMPILKAN FILTER AKTIF
+    // ============================================================
+    function updateActiveFilters(selRegion, selYear, selQuartal, selMonth, selCat, selSubcat, minSales) {
+        const container = document.getElementById("active-filters");
+        const allR = [...new Set(allData.map(d => d.Region))].filter(Boolean);
+        const allY = [...new Set(allData.map(d => d.Year))].filter(Boolean);
+        const allQ = [...new Set(allData.map(d => d.Quartal))].filter(Boolean);
+        const allM = [...new Set(allData.map(d => d.Month))].filter(Boolean);
+        const allC = [...new Set(allData.map(d => d.Category))].filter(Boolean);
+        const allS = [...new Set(allData.map(d => d["Sub-Category"]))].filter(Boolean);
+
+        const isAll = allR.length > 0 && selRegion.length === allR.length
+            && allY.length > 0 && selYear.length === allY.length
+            && allQ.length > 0 && selQuartal.length === allQ.length
+            && allM.length > 0 && selMonth.length === allM.length
+            && allC.length > 0 && selCat.length === allC.length
+            && allS.length > 0 && selSubcat.length === allS.length
+            && minSales <= 0;
+
+        if (isAll) {
+            container.innerHTML = '<span class="text-[11px] text-pink-300 italic">Semua data ditampilkan</span>';
+            return;
+        }
+
+        let tags = [];
+        if (!(allR.length > 0 && selRegion.length === allR.length) && selRegion.length > 0)
+            selRegion.forEach(v => tags.push(`<span class="filter-active-tag" style="border-color:${regionColor(v)}30;color:${regionColor(v)}"><i class="fas fa-map-marker-alt" style="font-size:8px"></i> ${v}</span>`));
+        if (!(allY.length > 0 && selYear.length === allY.length) && selYear.length > 0)
+            selYear.forEach(v => tags.push(`<span class="filter-active-tag"><i class="fas fa-calendar" style="font-size:8px"></i> ${v}</span>`));
+        if (!(allQ.length > 0 && selQuartal.length === allQ.length) && selQuartal.length > 0)
+            selQuartal.forEach(v => tags.push(`<span class="filter-active-tag" style="border-color:${quartalColor(v)}30;color:${quartalColor(v)}"><i class="fas fa-layer-group" style="font-size:8px"></i> ${v}</span>`));
+        if (!(allM.length > 0 && selMonth.length === allM.length) && selMonth.length > 0)
+            selMonth.forEach(v => tags.push(`<span class="filter-active-tag"><i class="fas fa-calendar-day" style="font-size:8px"></i> ${bulanLabel(v)}</span>`));
+        if (!(allC.length > 0 && selCat.length === allC.length) && selCat.length > 0)
+            selCat.forEach(v => tags.push(`<span class="filter-active-tag" style="border-color:${catColor(v)}30;color:${catColor(v)}"><i class="fas fa-tag" style="font-size:8px"></i> ${v}</span>`));
+        if (!(allS.length > 0 && selSubcat.length === allS.length) && selSubcat.length > 0)
+            selSubcat.forEach(v => tags.push(`<span class="filter-active-tag"><i class="fas fa-cube" style="font-size:8px"></i> ${v}</span>`));
+        if (minSales > 0)
+            tags.push(`<span class="filter-active-tag" style="background:rgba(219,39,119,0.12)"><i class="fas fa-dollar-sign" style="font-size:8px"></i> Min ${formatDollar(minSales)}</span>`);
+
+        container.innerHTML = tags.length > 0 ? tags.join("") : '<span class="text-[11px] text-pink-300 italic">Semua data ditampilkan</span>';
+    }
+
+    // ============================================================
+    //  UPDATE OVERVIEW
+    // ============================================================
+    function updateOverview(data) {
+        const periodEl = document.getElementById("stat-period");
+        if (hasField(allData, "Year")) {
+            const yrs = [...new Set(data.map(d => d.Year))].sort();
+            periodEl.textContent = yrs.length > 1 ? `${yrs[0]} – ${yrs[yrs.length - 1]}` : (yrs[0] || "—");
+        } else { periodEl.textContent = "—"; }
+
+        document.getElementById("stat-trans").textContent = formatNum(data.length);
+
+        const salesEl = document.getElementById("stat-sales");
+        if (hasField(data, "Sales")) {
+            salesEl.textContent = formatDollar(d3.sum(data, d => d.Sales));
+        } else { salesEl.textContent = "—"; }
+
+        const tagsEl = document.getElementById("region-tags");
+        if (hasField(data, "Region")) {
+            const regs = [...new Set(data.map(d => d.Region))].sort();
+            tagsEl.innerHTML = regs.map(r => {
+                const c = regionColor(r);
+                return `<span class="region-tag" style="color:${c};border-color:${c}30">${r}</span>`;
+            }).join("");
+        } else { tagsEl.innerHTML = '<span class="text-[11px] text-pink-300">—</span>'; }
+
+        const barsEl = document.getElementById("cat-bars");
+        if (hasField(data, "Category")) {
+            const counts = d3.rollup(data, v => v.length, d => d.Category);
+            const maxC   = d3.max([...counts.values()]) || 1;
+            barsEl.innerHTML = "";
+            counts.forEach((cnt, cat) => {
+                const c = catColor(cat);
+                const pct = (cnt / maxC * 100).toFixed(1);
+                barsEl.innerHTML += `<div><div class="flex justify-between text-[11px] mb-1"><span style="color:${c}" class="font-semibold">${cat}</span><span class="text-pink-400 font-mono">${cnt}</span></div><div class="cat-bar-track"><div class="cat-bar-fill" style="width:${pct}%;background:${c}"></div></div></div>`;
+            });
+        } else { barsEl.innerHTML = '<span class="text-[11px] text-pink-300">—</span>'; }
+
+        const legendEl = document.getElementById("legend");
+        let legendHtml = "";
+        if (hasField(allData, "Region")) [...new Set(allData.map(d => d.Region))].filter(v => v).sort().forEach(r => { legendHtml += `<div class="flex items-center gap-2"><span class="dot" style="background:${regionColor(r)}"></span>${r} (Region)</div>`; });
+        if (hasField(allData, "Quartal")) [...new Set(allData.map(d => d.Quartal))].filter(v => v).sort().forEach(q => { legendHtml += `<div class="flex items-center gap-2"><span class="dot" style="background:${quartalColor(q)}"></span>${q} (Quartal)</div>`; });
+        if (hasField(allData, "Category")) [...new Set(allData.map(d => d.Category))].filter(v => v).sort().forEach(c => { legendHtml += `<div class="flex items-center gap-2"><span class="dot" style="background:${catColor(c)}"></span>${c}</div>`; });
+        legendEl.innerHTML = legendHtml || '<span class="text-pink-300">—</span>';
+    }
+
+    // ============================================================
+    //  ANALISIS OTOMATIS
+    // ============================================================
+    function updateAnalysis(data) {
+        const container = document.getElementById("analysis-container");
+        if (data.length === 0) {
+            container.innerHTML = `<div class="insight-card" style="opacity:0.5; border-left-color: #ccc;"><i class="fas fa-ghost text-pink-300"></i> Data kosong. Tidak ada transaksi yang cocok.</div>`;
+            return;
+        }
+
+        let insights = [];
+
+        if (hasField(data, "Region") && hasField(data, "Sales")) {
+            const regionSales = d3.rollup(data, v => d3.sum(v, d => d.Sales), d => d.Region);
+            const topRegion = [...regionSales.entries()].sort((a, b) => b[1] - a[1])[0];
+            insights.push(`<div class="insight-card"><i class="fas fa-trophy text-amber-500"></i> Wilayah tertinggi: <strong>${topRegion[0]}</strong><br><span class="ml-5 text-[11px] text-pink-400">Penjualan: <span class="insight-val">${formatDollar(topRegion[1])}</span></span></div>`);
+        }
+        if (hasField(data, "Quartal") && hasField(data, "Sales")) {
+            const qSales = d3.rollup(data, v => d3.sum(v, d => d.Sales), d => d.Quartal);
+            const topQ = [...qSales.entries()].sort((a, b) => b[1] - a[1])[0];
+            insights.push(`<div class="insight-card"><i class="fas fa-layer-group text-fuchsia-500"></i> Quartal terbaik: <strong>${topQ[0]}</strong><br><span class="ml-5 text-[11px] text-pink-400">Penjualan: <span class="insight-val">${formatDollar(topQ[1])}</span></span></div>`);
+        }
+        if (hasField(data, "Month") && hasField(data, "Sales")) {
+            const mSales = d3.rollup(data, v => d3.sum(v, d => d.Sales), d => d.Month);
+            const topM = [...mSales.entries()].sort((a, b) => b[1] - a[1])[0];
+            insights.push(`<div class="insight-card"><i class="fas fa-calendar-day text-violet-500"></i> Bulan terbaik: <strong>${bulanLabel(topM[0])}</strong><br><span class="ml-5 text-[11px] text-pink-400">Penjualan: <span class="insight-val">${formatDollar(topM[1])}</span></span></div>`);
+        }
+        if (hasField(data, "Category")) {
+            const catCount = d3.rollup(data, v => v.length, d => d.Category);
+            const topCat = [...catCount.entries()].sort((a, b) => b[1] - a[1])[0];
+            const pct = ((topCat[1] / data.length) * 100).toFixed(1);
+            insights.push(`<div class="insight-card"><i class="fas fa-crown text-fuchsia-500"></i> Kategori terbanyak: <strong>${topCat[0]}</strong><br><span class="ml-5 text-[11px] text-pink-400">${topCat[1]} transaksi (<span class="insight-val">${pct}%</span>)</span></div>`);
+        }
+        if (hasField(data, "Sales")) {
+            const avgSales = d3.mean(data, d => d.Sales);
+            const maxSale = d3.max(data, d => d.Sales);
+            insights.push(`<div class="insight-card"><i class="fas fa-chart-line text-pink-500"></i> Rata-rata: <span class="insight-val">${formatDollar(avgSales)}</span><br><span class="ml-5 text-[11px] text-pink-400">Tertinggi: <span class="insight-val">${formatDollar(maxSale)}</span></span></div>`);
+        }
+        if (hasField(data, "Sub-Category") && hasField(data, "Sales")) {
+            const subSales = d3.rollup(data, v => d3.sum(v, d => d.Sales), d => d["Sub-Category"]);
+            const topSub = [...subSales.entries()].sort((a, b) => b[1] - a[1])[0];
+            insights.push(`<div class="insight-card"><i class="fas fa-fire text-rose-500"></i> Sub-kategori terlaris: <strong>${topSub[0]}</strong><br><span class="ml-5 text-[11px] text-pink-400">Penjualan: <span class="insight-val">${formatDollar(topSub[1])}</span></span></div>`);
+        }
+
+        container.style.opacity = "0";
+        container.style.transform = "translateY(8px)";
+        setTimeout(() => {
+            container.innerHTML = insights.join("");
+            container.style.transition = "all 0.4s ease-out";
+            container.style.opacity = "1";
+            container.style.transform = "translateY(0)";
+        }, 150);
+    }
+
+    // ============================================================
+    //  BANGUN HIERARKI
+    // ============================================================
+    function buildHierarchy(data) {
+        const useRegion  = hasField(data, "Region");
+        const useYear    = hasField(data, "Year");
+        const useQuartal = hasField(data, "Quartal");
+        const useMonth   = hasField(data, "Month");
+        const useCat     = hasField(data, "Category");
+        const useSubcat  = hasField(data, "Sub-Category");
+
+        const root = { name: "All Sales", type: "root", children: [] };
+
+        function addNode(parentData, parentNode, level) {
+            if (level === 0 && useRegion) {
+                d3.group(parentData, d => d.Region).forEach((rData, region) => {
+                    const rNode = { name: region, type: "Region", children: [] };
+                    addNode(rData, rNode, 1);
+                    parentNode.children.push(rNode);
+                });
+            }
+            else if (level === 1 && useYear) {
+                d3.group(parentData, d => d.Year).forEach((yData, year) => {
+                    const yNode = { name: year, type: "Year", children: [] };
+                    addNode(yData, yNode, 2);
+                    parentNode.children.push(yNode);
+                });
+            }
+            else if (level === 2 && useQuartal) {
+                d3.group(parentData, d => d.Quartal).forEach((qData, quartal) => {
+                    const qNode = { name: quartal || "Unknown", type: "Quartal", children: [] };
+                    addNode(qData, qNode, 3);
+                    parentNode.children.push(qNode);
+                });
+            }
+            else if (level === 3 && useMonth) {
+                const monthMap = d3.group(parentData, d => d.Month);
+                const sortedMonths = Array.from(monthMap.keys()).sort((a,b) => parseInt(a)-parseInt(b));
+                sortedMonths.forEach(month => {
+                    const mData = monthMap.get(month);
+                    const mNode = { name: month || "Unknown", type: "Month", children: [] };
+                    addNode(mData, mNode, 4);
+                    parentNode.children.push(mNode);
+                });
+            }
+            else if (level === 4 && useCat) {
+                d3.group(parentData, d => d.Category).forEach((cData, cat) => {
+                    const cNode = { name: cat, type: "Category", children: [] };
+                    addNode(cData, cNode, 5);
+                    parentNode.children.push(cNode);
+                });
+            }
+            else if (level === 5 && useSubcat) {
+                d3.rollup(parentData, v => v.length, d => d["Sub-Category"]).forEach((cnt, subcat) => {
+                    parentNode.children.push({ name: subcat || "Unknown", type: "Sub-Category", value: cnt });
+                });
+            }
+            else {
+                parentNode.value = parentData.length;
+            }
+        }
+
+        let startLevel = 0;
+        if (!useRegion)  startLevel = 1;
+        if (!useYear)    startLevel = 2;
+        addNode(data, root, startLevel);
+        return root;
+    }
+
+    // ============================================================
+    //  WARNA NODE
+    // ============================================================
+    function nodeColor(d) {
+        const name = d.data.name;
+        if (d.depth === 0) return "#DB2777";
+        if (regionColors[name])  return regionColors[name];
+        if (catColors[name])     return catColors[name];
+        if (quartalColors[name]) return quartalColors[name];
+        const type = d.data.type;
+        if (type === "Region")       return "#7C3AED";
+        if (type === "Year")         return "#C026D3";
+        if (type === "Quartal")      return "#EC4899";
+        if (type === "Month")        return "#F472B6";
+        if (type === "Category")     return "#9333EA";
+        if (type === "Sub-Category") return "#A855F7";
+        if (d.depth === 1) return "#7C3AED";
+        if (d.depth === 2) return "#C026D3";
+        if (d.depth === 3) return "#EC4899";
+        if (d.depth === 4) return "#F472B6";
+        if (d.depth >= 5)  return "#9333EA";
+        return fallbackColor;
+    }
+
+    // ============================================================
+    //  NAMA TAMPILAN NODE
+    // ============================================================
+    function nodeDisplayName(d) {
+        if (d.data.type === "Month") return bulanLabelShort(d.data.name);
+        return d.data.name;
+    }
+    function nodeFullDisplayName(d) {
+        if (d.data.type === "Month") return bulanLabel(d.data.name);
+        return d.data.name;
+    }
+
+    // ============================================================
+    //  LABEL FONT SIZE PER DEPTH
+    // ============================================================
+    function labelFontSize(depth) {
+        if (depth === 0) return 0;
+        if (depth === 1) return 11;
+        if (depth === 2) return 10;
+        if (depth === 3) return 9;
+        if (depth === 4) return 8;
+        return 7;
+    }
+
+    // ============================================================
+    //  COLLISION DETECTION — cegah label bertumpuk
+    // ============================================================
+    function computeLabelVisibility(root) {
+        const allDesc = root.descendants();
+        const byDepth = d3.group(allDesc, d => d.depth);
+
+        byDepth.forEach((nodesAtDepth, depth) => {
+            if (depth === 0) {
+                nodesAtDepth.forEach(n => n._showLabel = false);
+                return;
+            }
+
+            // Urutkan berdasarkan sudut
+            nodesAtDepth.sort((a, b) => a.x - b.x);
+
+            const fontSize = labelFontSize(depth);
+            const charW = fontSize * 0.52; // perkiraan lebar 1 karakter
+
+            // Iterasi dan cek jarak sudut minimum
+            let lastShownAngle = -Infinity;
+
+            nodesAtDepth.forEach(node => {
+                const label = nodeDisplayName(node);
+                const labelLen = label.length;
+                // Lebar label dalam piksel → konversi ke sudut (radian) pada radius node.y
+                const labelPixelWidth = charW * labelLen + 14; // +14 untuk padding
+                const radius = Math.max(node.y, 50);
+                const angularWidth = labelPixelWidth / radius;
+
+                // Minimum jarak sudut = lebar sudut label + sedikit padding
+                const minGap = angularWidth * 1.1;
+
+                const gap = node.x - lastShownAngle;
+
+                if (gap >= minGap) {
+                    node._showLabel = true;
+                    lastShownAngle = node.x;
+                } else {
+                    node._showLabel = false;
+                }
+            });
+
+            // Fallback: pastikan minimal 1 label terlihat per kedalaman
+            const visibleCount = nodesAtDepth.filter(n => n._showLabel).length;
+            if (visibleCount === 0 && nodesAtDepth.length > 0) {
+                // Tampilkan label pertama
+                nodesAtDepth[0]._showLabel = true;
+            }
+        });
+    }
+
+    // ============================================================
+    //  UPDATE VISUALISASI
+    // ============================================================
+    function updateViz(data) {
+        if (!svgGroup) return;
+        svgGroup.selectAll("*").remove();
+
+        if (data.length === 0) {
+            svgGroup.append("text")
+                .attr("text-anchor", "middle")
+                .attr("fill", "#DB2777")
+                .attr("font-size", "15px")
+                .attr("font-family", "Space Grotesk, sans-serif")
+                .text("Tidak ada data untuk filter ini");
+            return;
+        }
+
+        const hData = buildHierarchy(data);
+        const root  = d3.hierarchy(hData);
+        const maxDepth = root.height;
+        const r     = Math.max(100, (vizSize / 2) - (maxDepth * 22));
+
+        d3.tree().size([2 * Math.PI, r])(root);
+
+        // Hitung visibilitas label (collision detection)
+        computeLabelVisibility(root);
+
+        // ---- LINKS ----
+        svgGroup.selectAll(".link")
+            .data(root.links())
+            .enter().append("path")
+            .attr("class", "link")
+            .attr("fill", "none")
+            .attr("stroke", d => nodeColor(d.target))
+            .attr("stroke-opacity", 0.25)
+            .attr("stroke-width", d => d.target.depth > 4 ? 1 : 1.5)
+            .attr("d", d3.linkRadial().angle(d => d.x).radius(d => d.y))
+            .each(function() {
+                const len = this.getTotalLength();
+                d3.select(this)
+                    .attr("stroke-dasharray", len)
+                    .attr("stroke-dashoffset", len)
+                    .transition().duration(800).delay((d, i) => i * 5)
+                    .ease(d3.easeCubicOut)
+                    .attr("stroke-dashoffset", 0);
+            });
+
+        // ---- NODES ----
+        const nodes = svgGroup.selectAll(".node")
+            .data(root.descendants())
+            .enter().append("g")
+            .attr("class", "node")
+            .attr("transform", d => `rotate(${d.x * 180 / Math.PI - 90}) translate(${d.y},0)`)
+            .style("opacity", 0);
+
+        // Root ring
+        nodes.filter(d => d.depth === 0)
+            .append("circle")
+            .attr("r", 20)
+            .attr("fill", "none")
+            .attr("stroke", "#DB2777")
+            .attr("stroke-opacity", 0.15)
+            .attr("stroke-width", 2);
+
+        // Normal nodes
+        nodes.append("circle")
+            .attr("r", d => d.depth === 0 ? 8 : d.depth === 1 ? 6 : d.depth === 2 ? 5 : d.depth === 3 ? 4 : d.depth === 4 ? 3.5 : 3)
+            .attr("fill", d => nodeColor(d))
+            .attr("stroke", "white")
+            .attr("stroke-width", 1.5)
+            .attr("filter", "url(#shadow)")
+            .style("cursor", "pointer")
+            .on("mouseover", function(ev, d) {
+                const baseR = d.depth === 0 ? 8 : d.depth === 1 ? 6 : d.depth === 2 ? 5 : d.depth === 3 ? 4 : d.depth === 4 ? 3.5 : 3;
+                d3.select(this).transition().duration(150).attr("r", baseR + 3);
+
+                const displayName = nodeFullDisplayName(d);
+                let valHtml = "";
+                if (d.value)  valHtml += `<br><span style="color:#FDF2F8">Jumlah: ${formatNum(d.value)}</span>`;
+                if (d.children) valHtml += `<br><span style="color:#FBCFE8">Cabang: ${d.children.length}</span>`;
+
+                tooltip.style("display", "block").html(
+                    `<strong style="color:white; font-size:14px">${displayName}</strong>${valHtml}`
+                ).style("left", `${ev.clientX + 14}px`).style("top", `${ev.clientY - 8}px`);
+            })
+            .on("mousemove", ev => {
+                tooltip.style("left", `${ev.clientX + 14}px`).style("top", `${ev.clientY - 8}px`);
+            })
+            .on("mouseout", function(ev, d) {
+                const baseR = d.depth === 0 ? 8 : d.depth === 1 ? 6 : d.depth === 2 ? 5 : d.depth === 3 ? 4 : d.depth === 4 ? 3.5 : 3;
+                d3.select(this).transition().duration(150).attr("r", baseR);
+                tooltip.style("display", "none");
+            });
+
+        // ---- LABELS dengan collision detection ----
+        nodes.append("text")
+            .attr("dy", "0.35em")
+            .attr("x", d => d.x < Math.PI === !d.children ? 10 : -10)
+            .attr("text-anchor", d => d.x < Math.PI === !d.children ? "start" : "end")
+            .attr("transform", d => d.x >= Math.PI ? "rotate(180)" : null)
+            .text(d => d._showLabel ? nodeDisplayName(d) : "")
+            .attr("fill", "#4a044e")
+            .attr("font-size", d => labelFontSize(d.depth) + "px")
+            .attr("font-weight", d => d.depth <= 2 ? "600" : "400")
+            .attr("font-family", "Space Grotesk, sans-serif")
+            .style("pointer-events", "none") // Label tidak mengganggu hover node
+            .style("text-shadow", "0px 1px 3px rgba(255,255,255,0.9), 0px 0px 6px rgba(255,255,255,0.6)");
+
+        nodes.transition().duration(500).delay((d, i) => 100 + i * 5)
+            .style("opacity", 1);
+    }
+
+    // ============================================================
+    //  RESPONSIF
+    // ============================================================
+    let resizeTimer;
+    window.addEventListener("resize", () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+            if (allData.length > 0) { initSVG(); applyFilters(); }
+        }, 250);
+    });
+    </script>
+</body>
+</html>
